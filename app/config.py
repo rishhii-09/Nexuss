@@ -96,6 +96,14 @@ class Settings(BaseSettings):
     # FALLBACK_CHAINS='{"anthropic/*":["gemini/gemini-2.5-flash"]}'
     fallback_chains: str = "{}"
 
+    # Guardrails on /v1/chat/completions (not applied to embeddings).
+    # Policies: allow (skip), redact (placeholder), block (HTTP 400).
+    guardrails_enabled: bool = True
+    guardrails_input_pii_policy: Literal["allow", "redact", "block"] = "redact"
+    guardrails_output_pii_policy: Literal["allow", "redact", "block"] = "redact"
+    guardrails_injection_policy: Literal["allow", "redact", "block"] = "block"
+    guardrails_max_prompt_chars: int = Field(default=100_000, ge=1)
+
     @model_validator(mode="after")
     def _load_key_files(self) -> Settings:
         """Read any `*_api_key_file` into the matching `*_api_key`.

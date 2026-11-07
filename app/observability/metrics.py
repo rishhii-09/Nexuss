@@ -24,6 +24,8 @@ _STATUSES = {
     "budget_rejected",
 }
 _RETRY_REASONS = {"rate_limit", "timeout", "server_error", "other"}
+_GUARDRAIL_STAGES = {"input", "output"}
+_GUARDRAIL_DECISIONS = {"allow", "redact", "block"}
 _BUCKETS = (0.1, 0.25, 0.5, 1, 2.5, 5, 10, 15, 30, 60)
 
 # One private registry ensures a single registration point and avoids global
@@ -82,6 +84,12 @@ gateway_rate_limited_total = Counter(
 gateway_budget_rejected_total = Counter(
     "gateway_budget_rejected_total",
     "Requests rejected by the monthly budget gate.",
+    registry=REGISTRY,
+)
+gateway_guardrail_decisions_total = Counter(
+    "gateway_guardrail_decisions_total",
+    "Chat guardrail pipeline outcomes.",
+    ("stage", "decision"),
     registry=REGISTRY,
 )
 gateway_inflight_requests = Gauge(
@@ -276,6 +284,22 @@ def record_rate_limited() -> None:
 
 def record_budget_rejected() -> None:
     gateway_budget_rejected_total.inc()
+
+
+def record_guardrail_decision(stage: str, decision: str, rule: str = "") -> None:
+    """Count a pipeline outcome. Rule names are logged, not used as metric labels."""
+    stage = stage if stage in _GUARDRAIL_STAGES else "input"
+    decision = decision if decision in _GUARDRAIL_DECISIONS else "allow"
+    gateway_guardrail_decisions_total.labels(stage, decision).inc()
+    logger.info(
+        "guardrail_decision",
+        extra={
+            "request_id": get_request_id(),
+            "guardrail_stage": stage,
+            "guardrail_decision": decision,
+            "guardrail_rule": rule,
+        },
+    )
 
 
 @contextmanager

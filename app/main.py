@@ -16,7 +16,7 @@ from app.observability.logging import configure_logging
 from app.observability.metrics import configure_model_labels, configure_recent_model_labels
 from app.observability.middleware import RequestIDMiddleware
 from app.ratelimit import RateLimiter
-from app.routes import chat, embeddings, health, keys, metrics, models, stats
+from app.routes import chat, embeddings, evals, health, keys, metrics, models, stats
 
 STATIC_DIR = Path(__file__).parent / "static"
 
@@ -56,6 +56,7 @@ def create_app() -> FastAPI:
     app.include_router(models.router)
     app.include_router(keys.router)
     app.include_router(stats.router)
+    app.include_router(evals.router)
     app.include_router(metrics.router)
 
     if STATIC_DIR.exists():

@@ -8,36 +8,25 @@ An LLM Gateway is a centralized proxy layer between an application and multiple 
 flowchart TD
     A["Client Applications<br/>Web Apps / AI Agents"] --> B["NexusAI API Gateway<br/>FastAPI"]
 
-    B --> C["Authentication & Validation<br/>API Keys / Request Validation"]
+    B --> C["Authentication, rate limit<br/>& budget checks"]
+    C --> D["Chat input guardrails<br/>size / injection / PII"]
+    D --> E["Model routing, retries<br/>& fallback"]
+    E --> F["LiteLLM integration"]
+    F --> G["Configured LLM providers<br/>OpenAI / Anthropic / Gemini / Groq / Doubleword"]
+    G --> H["Output guardrails<br/>PII / credential checks"]
+    H --> I["Usage & cost tracking"]
+    I --> J[("SQLite / PostgreSQL")]
+    H --> K["Client response"]
+    J --> L["Usage analytics API<br/>& dashboard"]
 
-    C --> D["Request Processing<br/>Model Selection / Routing / Rate Limits"]
+    M["Admin offline evaluation"] --> N["Eval runner"]
+    N --> G
+    N --> O["Quality / latency / cost<br/>comparison report"]
 
-    D --> E["LiteLLM Integration Layer<br/>Unified LLM Interface"]
-
-    E --> F["LLM Providers"]
-    F --> F1["OpenAI"]
-    F --> F2["Google Gemini"]
-    F --> F3["Anthropic"]
-    F --> F4["Groq"]
-
-    F1 --> G["Response Processing"]
-    F2 --> G
-    F3 --> G
-    F4 --> G
-
-    G --> H["Usage & Cost Tracking<br/>Tokens / Latency / Estimated Cost"]
-
-    H --> I[("SQLite / PostgreSQL")]
-
-    G --> J["Response to Client"]
-
-    K["Observability Layer<br/>Metrics / Logging / Tracing"] -.-> B
-    K -.-> D
-    K -.-> E
-    K -.-> G
-
-    I --> L["NexusAI Analytics Dashboard<br/>Usage / Cost / Performance / Errors"]
-    K --> L
+    P["Observability<br/>Prometheus / structured logs / request IDs"] -.-> B
+    P -.-> E
+    P -.-> I
+    P --> L
 ```
 
 ## Project Structure 📁
@@ -45,6 +34,19 @@ flowchart TD
 ```text
 llm-gateway/
 ├── app/
+│   ├── evals/                   # Offline model evaluation
+│   │   ├── __init__.py
+│   │   ├── dataset.py           # Eval cases and JSON/JSONL loading
+│   │   ├── metrics.py           # Quality, toxicity, latency, and cost metrics
+│   │   ├── evaluator.py         # Per-response metric composition
+│   │   └── runner.py            # Multi-model runs and comparison reports
+│   ├── guardrails/              # Chat input/output safety checks
+│   │   ├── __init__.py
+│   │   ├── base.py              # Decisions and GuardrailResult
+│   │   ├── input_checks.py      # Prompt size, injection, and input PII checks
+│   │   ├── output_checks.py     # Response PII checks and SSE rewriting
+│   │   ├── pii.py               # Email, phone, card, and credential patterns
+│   │   └── injection.py         # Named prompt-injection heuristics
 │   ├── routes/                  # FastAPI endpoint handlers
 │   │   ├── __init__.py
 │   │   ├── chat.py              # Chat completions
@@ -53,7 +55,8 @@ llm-gateway/
 │   │   ├── keys.py              # Admin API-key management
 │   │   ├── models.py            # Available models
 │   │   ├── metrics.py           # Optional Prometheus exposition endpoint
-│   │   └── stats.py             # Admin analytics API
+│   │   ├── stats.py             # Admin analytics API
+│   │   └── evals.py             # Admin offline evaluation runs
 │   ├── static/                  # Dashboard files served by FastAPI
 │   │   ├── dashboard.css        # Dashboard styles
 │   │   ├── dashboard.js         # Dashboard behavior and API requests
@@ -86,7 +89,9 @@ llm-gateway/
 │   ├── test_gateway.py          # API and analytics tests
 │   ├── test_ratelimit.py        # Rate-limit tests
 │   ├── test_tools_vision.py     # Tools and vision tests
-│   └── test_z_observability.py  # Metrics, logging, and request-ID tests
+│   ├── test_z_observability.py  # Metrics, logging, and request-ID tests
+│   ├── test_guardrails.py       # Input/output guardrail tests
+│   └── test_evals.py            # Offline evaluation metrics and runner tests
 ├── secrets/                     # Docker-secret source files (not committed)
 │   └── .gitignore
 ├── .env                         # Created locally; ignored by Git
@@ -128,7 +133,7 @@ Direct LLM API calls may work for prototypes, but production applications requir
   ## Features✨
 
   - **One OpenAI-compatible API** — `POST /v1/chat/completions`, `POST /v1/embeddings`, `GET /v1/models`. Existing OpenAI clients work unchanged.
-  - **Multi-provider** — OpenAI (`gpt-4o`…), Anthropic (`claude-…`), Gemini (`gemini-…`), and Groq (`groq/model-name`).
+  - **Multi-provider** — OpenAI (`gpt-4o`…), Anthropic (`claude-…`), Gemini (`gemini-…`), Groq (`groq/model-name`), and Doubleword (`doubleword/model-name`).
   - **Tools & vision** — function/tool calling and multimodal image inputs pass through to any provider that supports them.
   - **Usage tracking** — every call logs provider, model, tokens, **USD cost**, latency, and status.
   - **Dashboard** — `/dashboard`: request, token, cost, latency, and success summaries; cost and token trends; provider/model usage; and recent requests.
@@ -136,6 +141,8 @@ Direct LLM API calls may work for prototypes, but production applications requir
   - **Gateway API keys** — issue/revoke client keys (stored as SHA-256 hashes); provider keys stay server-side.
   - **Per-key budgets** — optional monthly USD spend cap per key (UTC calendar month); over budget returns 402.
   - **Retries & fallback** — transient errors retried; persistent failures fall back to the next model.
+  - **Guardrails** — configurable prompt-size and injection checks plus input/output PII and credential redaction or blocking on chat completions.
+  - **Offline evaluations** — compare models with supplied cases using faithfulness, relevancy, correctness, hallucination, toxicity (optional), latency, and estimated cost metrics.
   - **Observability** — opt-in Prometheus metrics, bounded model labels, structured logs, and request-ID propagation.
   - **Swappable storage** — SQLite by default, Postgres via one env var (SQLAlchemy async).
 
@@ -353,6 +360,40 @@ The cap is checked *before* the upstream call (the cost of the crossing request
 isn't known yet), so a key can overshoot by at most one request; for a strict
 cap, back spend tracking with Redis (same upgrade path as rate limiting).
 
+## Guardrails
+
+Provider-independent checks on `/v1/chat/completions` only (embeddings are
+unchanged). They run **after** gateway-key auth, rate limiting, and budget, and
+**before** model routing for input; output runs after the provider returns and
+before the client receives the body.
+
+| Stage | What it does | Default |
+|---|---|---|
+| Input validation | Empty or oversized prompts → HTTP 400 | max 100000 chars |
+| Prompt injection | Named heuristics (ignore previous/system instructions, reveal system prompt, bypass safety, override instructions) | `block` |
+| Input PII | Email, phone, Luhn-valid cards, common API-key shapes | `redact` (`[EMAIL]`, `[PHONE]`, `[CARD]`, `[API_KEY]`) |
+| Output PII | Same patterns on the model response | `redact` |
+
+Decisions are `allow`, `redact`, or `block`. A block is HTTP 400 with
+`error.type=guardrail_blocked` and the existing `request_id`. Redacted prompts
+are what the provider sees. Logs record rule name, decision, and request ID —
+never the original prompt, matched PII, or secrets. Prometheus counter
+`gateway_guardrail_decisions_total` uses only bounded `stage` and `decision`
+labels.
+
+**Streaming:** when output inspection is on (`GUARDRAILS_OUTPUT_PII_POLICY` is
+`redact` or `block`), the gateway **buffers** the upstream SSE stream so a
+block can still be HTTP 400 (sensitive tokens never reach the client) and
+redaction can rewrite the assembled assistant text. Incremental time-to-first-
+token is therefore delayed until generation finishes. Set
+`GUARDRAILS_OUTPUT_PII_POLICY=allow` (or disable guardrails) to keep live
+chunked SSE.
+
+**Limitations:** injection checks are phrase heuristics, not a complete jailbreak
+detector. PII regexes miss uncommon formats and can false-positive. Cards
+require a Luhn checksum so ordinary numbers are not treated as PAN. Do not
+treat this as a compliance or DLP product.
+
 Limits can be changed later without re-issuing the key — `PATCH /admin/keys/{id}`
 updates only the fields you send (`name`, `monthly_budget_usd`, `rate_limit_per_min`,
 `active`); send an explicit `null` to clear a limit back to the global default:
@@ -363,6 +404,92 @@ curl -s -X PATCH localhost:8000/admin/keys/3 \
   -H "Authorization: Bearer $ADMIN_API_KEY" -H "Content-Type: application/json" \
   -d '{"monthly_budget_usd":100}'
 ```
+
+## LLM evaluation (evals)
+
+Evaluation here means **offline quality + cost + latency measurement** of model
+answers against a dataset you supply. It is **not** attached to production
+`/v1/chat/completions`. HTTP 200 from chat is not an answer-quality score.
+
+NexusAI includes evals so you can compare providers and models on the same
+cases using the existing LiteLLM engine and LiteLLM/gateway cost estimates,
+without changing routing, retries, fallback, streaming, or guardrails.
+
+### Metrics
+
+| Metric | Range | Direction | Notes |
+|---|---|---|---|
+| Faithfulness | 0–1 or N/A | higher is better | Claim support against **context only**. No context → not applicable. |
+| Answer relevancy | 0–1 | higher is better | Lexical overlap with the question. |
+| Answer correctness | 0–1 or N/A | higher is better | Token agreement with a **reference** answer. No reference → N/A. |
+| Hallucination | 0–1 or N/A | higher is **worse** | Claims not grounded in context **and/or** reference (union). Distinct from faithfulness. Missing both → N/A. |
+| Toxicity | 0–1 or unavailable | higher is **worse** | Optional [Detoxify](https://github.com/unitaryai/detoxify) backend. If that extra is not installed, the metric is **unavailable** (not a keyword list). |
+| Latency | milliseconds | lower is better | `time.perf_counter`, or gateway `latency_ms` when present. |
+| Cost | USD | lower is better | LiteLLM `cost_of` / usage. Missing usage → unavailable. `0` can mean a free or unpriced model in LiteLLM. |
+
+Quality scores are **lexical heuristics**, not semantic LLM judges. DeepEval was
+not added: it typically requires another model to grade every answer (extra
+provider spend and a large dependency tree). This gateway does **not** call an
+LLM-as-a-judge, so evals do not add judge API cost. RAGAS is not used (this is
+a general gateway, not a RAG-only evaluator). There is **no single overall
+score**; weights are not configured.
+
+### Dataset format
+
+JSON object with `cases`, a bare JSON list, or JSONL. Each case:
+
+```json
+{
+  "id": "capital-1",
+  "question": "What is the capital of France?",
+  "context": "France's capital is Paris.",
+  "expected": "Paris",
+  "metadata": {"topic": "geography"}
+}
+```
+
+`context` and `expected` are optional. Load via `EvalDataset.from_json` /
+`from_jsonl` / `from_cases`.
+
+### How to run and compare models
+
+Python (recommended for files on disk):
+
+```python
+from app.evals import EvalDataset, EvalRunner
+
+dataset = EvalDataset.from_json("evalset.json")
+run = await EvalRunner().run(dataset, ["gpt-4o-mini", "gemini/gemini-2.5-flash"])
+print(run.as_dict()["comparison"])
+```
+
+Admin API (cases in the JSON body, in-memory results, admin bearer token). This
+**does** call the configured providers for each case × model — treat it as a
+benchmark you start on purpose, not a cron job:
+
+```bash
+curl -s -X POST localhost:8000/admin/evals/runs \
+  -H "Authorization: Bearer $ADMIN_API_KEY" -H "Content-Type: application/json" \
+  -d '{"models":["gpt-4o-mini","gemini/gemini-2.5-flash"],"cases":[{"id":"1","question":"What is the capital of France?","context":"France'\''s capital is Paris.","expected":"Paris"}]}'
+```
+
+`GET /admin/evals/runs/{id}` and `GET /admin/evals/runs/{id}/compare` read the
+same process-local store (lost on restart; not a production results warehouse).
+
+### Optional dependency
+
+```bash
+uv sync --extra evals   # detoxify; typically installs PyTorch
+```
+
+Without it, toxicity is reported unavailable and other metrics still run.
+
+### Limitations
+
+Paraphrases and semantically correct short answers can score poorly. Claims are
+split on sentence punctuation. Do not treat scores as human evaluation or as
+compliance evidence. Live admin runs bill the underlying providers for the
+completions themselves; automated tests mock those calls.
 
 ## Configuration ⚙️
 
@@ -384,6 +511,11 @@ All via env / `.env` (see `.env.example`):
 | `CORS_ORIGINS` | `*` | Comma-separated allowlist (lock down in prod) |
 | `MODEL_ALIASES` | `{}` | JSON map of friendly name → litellm model |
 | `FALLBACK_CHAINS` | `{}` | JSON map of model (or `provider/*`) → default fallback model(s), used when a request has no `fallback_models` |
+| `GUARDRAILS_ENABLED` | `true` | Enable chat input/output guardrails |
+| `GUARDRAILS_INPUT_PII_POLICY` | `redact` | `allow` / `redact` / `block` for prompt PII |
+| `GUARDRAILS_OUTPUT_PII_POLICY` | `redact` | `allow` / `redact` / `block` for model output PII; `allow` keeps live SSE |
+| `GUARDRAILS_INJECTION_POLICY` | `block` | `allow` or `block` (`redact` is treated as block) |
+| `GUARDRAILS_MAX_PROMPT_CHARS` | `100000` | Maximum concatenated prompt size |
 
 ## API 🌐
 
@@ -397,6 +529,9 @@ All via env / `.env` (see `.env.example`):
 | `PATCH` | `/admin/keys/{id}` | admin | Update name / budget / rate-limit / active (partial) |
 | `DELETE` | `/admin/keys/{id}` | admin | Revoke a key |
 | `GET` | `/api/stats?days=N` | admin | Usage aggregates (dashboard data) |
+| `POST` | `/admin/evals/runs` | admin | Run an offline eval dataset against one or more models |
+| `GET` | `/admin/evals/runs/{id}` | admin | Fetch a stored eval run (in-memory) |
+| `GET` | `/admin/evals/runs/{id}/compare` | admin | Per-model aggregate comparison |
 | `GET` | `/metrics` | optional bearer token | Prometheus metrics (disabled by default; omitted from OpenAPI) |
 | `GET` | `/health` | none | Liveness + configured providers |
 

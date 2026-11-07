@@ -20,6 +20,9 @@ dependencies = [
 postgres = [
     "asyncpg>=0.29",
 ]
+evals = [
+    "detoxify>=0.5.2",
+]
 
 [dependency-groups]
 dev = [

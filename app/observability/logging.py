@@ -77,6 +77,9 @@ class StructuredFormatter(std_logging.Formatter):
             "attempts",
             "api_key_id",
             "error",
+            "guardrail_rule",
+            "guardrail_decision",
+            "guardrail_stage",
         ):
             if hasattr(record, name):
                 value = getattr(record, name)
