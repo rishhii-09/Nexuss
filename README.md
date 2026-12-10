@@ -2,23 +2,17 @@
 
 An LLM Gateway is a centralized proxy layer between an application and multiple LLM providers that provides a unified API while managing model routing, authentication, retries and failover, usage monitoring, and cost optimization—without requiring changes to the application's core business logic.
 
-## System Architecture 🤖
 
 
+
+## 🏗️ System Architecture
+
+```mermaid
 flowchart LR
-    A["Client Applications<br/>Web Apps / AI Agents"]
-
-    subgraph GW["NexusAI API Gateway — FastAPI"]
-        direction LR
-        B["Authentication<br/>Rate Limits & Budgets"]
-        C["Input Guardrails<br/>Size / Injection / PII"]
-        D["Model Routing<br/>Retries & Fallback"]
-        E["LiteLLM Integration"]
-        F["Output Guardrails<br/>PII / Credential Checks"]
-
-        B --> C --> D --> E
-        E --> F
-    end
+    A["Client Applications<br/>Web Apps / AI Agents"] --> B["Authentication<br/>Rate Limits & Budgets"]
+    B --> C["Input Guardrails<br/>Size / Injection / PII"]
+    C --> D["Model Routing<br/>Retries & Fallback"]
+    D --> E["LiteLLM Integration"]
 
     subgraph PROVIDERS["Configured LLM Providers"]
         direction TB
@@ -29,38 +23,30 @@ flowchart LR
         K["Doubleword"]
     end
 
-    L["Usage & Cost Tracking"]
-    DB[("SQLite / PostgreSQL")]
-    M["Usage Analytics API<br/>& Dashboard"]
-    N["Client Response"]
-
-    A --> B
     E --> G
     E --> H
     E --> I
     E --> J
     E --> K
-    G --> F
+
+    G --> F["Output Guardrails<br/>PII / Credential Checks"]
     H --> F
     I --> F
     J --> F
     K --> F
-    F --> N
-    F --> L
-    L --> DB
-    DB --> M
+
+    F --> N["Client Response"]
+    F --> L["Usage & Cost Tracking"]
+    L --> DB[("SQLite / PostgreSQL")]
+    DB --> M["Usage Analytics API<br/>& Dashboard"]
 
     subgraph ADMIN["Admin Offline Evaluation"]
-        direction TB
-        O["Eval Runner"]
-        P["Quality / Latency / Cost<br/>Comparison Report"]
-        O --> P
+        O["Eval Runner"] --> P["Quality / Latency / Cost Report"]
     end
 
     O -.-> E
 
     subgraph OBS["Observability"]
-        direction TB
         Q["Prometheus Metrics"]
         R["Structured JSON Logs"]
         S["Request ID Tracking"]
@@ -72,26 +58,7 @@ flowchart LR
     R -.-> B
     R -.-> D
     S -.-> B
-    Q -.-> M
-    R -.-> M
-    S -.-> M
-
-    classDef client fill:#DBEAFE,stroke:#2563EB,color:#172554
-    classDef gateway fill:#E0F2FE,stroke:#0284C7,color:#0C4A6E
-    classDef provider fill:#DCFCE7,stroke:#16A34A,color:#14532D
-    classDef data fill:#F3E8FF,stroke:#9333EA,color:#581C87
-    classDef admin fill:#FEF3C7,stroke:#D97706,color:#78350F
-    classDef obs fill:#FFEDD5,stroke:#EA580C,color:#7C2D12
-
-    class A,N client
-    class B,C,D,E,F gateway
-    class G,H,I,J,K provider
-    class L,DB,M data
-    class O,P admin
-    class Q,R,S obs
-
 ```
-
 ## Project Structure 📁
 
 ```text
