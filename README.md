@@ -4,29 +4,92 @@ An LLM Gateway is a centralized proxy layer between an application and multiple 
 
 ## System Architecture 🤖
 
-```mermaid
-flowchart TD
-    A["Client Applications<br/>Web Apps / AI Agents"] --> B["NexusAI API Gateway<br/>FastAPI"]
 
-    B --> C["Authentication, rate limit<br/>& budget checks"]
-    C --> D["Chat input guardrails<br/>size / injection / PII"]
-    D --> E["Model routing, retries<br/>& fallback"]
-    E --> F["LiteLLM integration"]
-    F --> G["Configured LLM providers<br/>OpenAI / Anthropic / Gemini / Groq / Doubleword"]
-    G --> H["Output guardrails<br/>PII / credential checks"]
-    H --> I["Usage & cost tracking"]
-    I --> J[("SQLite / PostgreSQL")]
-    H --> K["Client response"]
-    J --> L["Usage analytics API<br/>& dashboard"]
+flowchart LR
+    A["Client Applications<br/>Web Apps / AI Agents"]
 
-    M["Admin offline evaluation"] --> N["Eval runner"]
-    N --> G
-    N --> O["Quality / latency / cost<br/>comparison report"]
+    subgraph GW["NexusAI API Gateway — FastAPI"]
+        direction LR
+        B["Authentication<br/>Rate Limits & Budgets"]
+        C["Input Guardrails<br/>Size / Injection / PII"]
+        D["Model Routing<br/>Retries & Fallback"]
+        E["LiteLLM Integration"]
+        F["Output Guardrails<br/>PII / Credential Checks"]
 
-    P["Observability<br/>Prometheus / structured logs / request IDs"] -.-> B
-    P -.-> E
-    P -.-> I
-    P --> L
+        B --> C --> D --> E
+        E --> F
+    end
+
+    subgraph PROVIDERS["Configured LLM Providers"]
+        direction TB
+        G["OpenAI"]
+        H["Anthropic"]
+        I["Google Gemini"]
+        J["Groq"]
+        K["Doubleword"]
+    end
+
+    L["Usage & Cost Tracking"]
+    DB[("SQLite / PostgreSQL")]
+    M["Usage Analytics API<br/>& Dashboard"]
+    N["Client Response"]
+
+    A --> B
+    E --> G
+    E --> H
+    E --> I
+    E --> J
+    E --> K
+    G --> F
+    H --> F
+    I --> F
+    J --> F
+    K --> F
+    F --> N
+    F --> L
+    L --> DB
+    DB --> M
+
+    subgraph ADMIN["Admin Offline Evaluation"]
+        direction TB
+        O["Eval Runner"]
+        P["Quality / Latency / Cost<br/>Comparison Report"]
+        O --> P
+    end
+
+    O -.-> E
+
+    subgraph OBS["Observability"]
+        direction TB
+        Q["Prometheus Metrics"]
+        R["Structured JSON Logs"]
+        S["Request ID Tracking"]
+    end
+
+    Q -.-> B
+    Q -.-> D
+    Q -.-> L
+    R -.-> B
+    R -.-> D
+    S -.-> B
+    Q -.-> M
+    R -.-> M
+    S -.-> M
+
+    classDef client fill:#DBEAFE,stroke:#2563EB,color:#172554
+    classDef gateway fill:#E0F2FE,stroke:#0284C7,color:#0C4A6E
+    classDef provider fill:#DCFCE7,stroke:#16A34A,color:#14532D
+    classDef data fill:#F3E8FF,stroke:#9333EA,color:#581C87
+    classDef admin fill:#FEF3C7,stroke:#D97706,color:#78350F
+    classDef obs fill:#FFEDD5,stroke:#EA580C,color:#7C2D12
+
+    class A,N client
+    class B,C,D,E,F gateway
+    class G,H,I,J,K provider
+    class L,DB,M data
+    class O,P admin
+    class Q,R,S obs
+
 ```
 
 ## Project Structure 📁
